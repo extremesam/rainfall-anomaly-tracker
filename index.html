@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Rainfall Anomaly Tracker</title>
+<meta name="description" content="Click anywhere on Earth to see how recent rainfall compares to the 20-year normal.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+
+<style>
+  :root{
+    --bg:#0B1220;
+    --panel:#131C2E;
+    --panel-2:#0F1728;
+    --border:#26334A;
+    --text:#E7ECF5;
+    --muted:#8B99B3;
+    --accent:#4FC3E8;
+    --deficit:#D9773D;
+    --surplus:#3FC7A0;
+    --pin1:#FFB347;
+    --pin2:#A78BFA;
+    --pin3:#F472B6;
+    --mono:'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --sans:'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --display:'Space Grotesk', var(--sans);
+  }
+
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; height:100%; background:var(--bg); color:var(--text); font-family:var(--sans); }
+
+  #app{ position:relative; width:100%; height:100vh; overflow:hidden; }
+
+  #topbar{
+    position:absolute; top:0; left:0; right:0; z-index:900;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 20px;
+    background:linear-gradient(to bottom, rgba(11,18,32,0.92), rgba(11,18,32,0));
+    pointer-events:none;
+  }
+  #topbar .brand{ display:flex; align-items:baseline; gap:10px; pointer-events:auto; }
+  #topbar .brand h1{ font-family:var(--display); font-weight:700; font-size:18px; letter-spacing:0.02em; margin:0; color:var(--text); }
+  #topbar .brand .tag{
+    font-family:var(--mono); font-size:10.5px; color:var(--muted); letter-spacing:0.08em; text-transform:uppercase;
+    border-left:1px solid var(--border); padding-left:10px;
+  }
+  .about-btn{
+    background:none; border:1px solid var(--border); color:var(--muted); font-family:var(--mono);
+    font-size:10px; letter-spacing:0.08em; text-transform:uppercase; padding:4px 10px; border-radius:5px;
+    cursor:pointer; margin-left:2px; transition:border-color 0.15s ease, color 0.15s ease;
+  }
+  .about-btn:hover{ border-color:var(--accent); color:var(--accent); }
+  #topbar .clockwrap{ font-family:var(--mono); font-size:12px; color:var(--muted); text-align:right; pointer-events:auto; }
+  #topbar .clockwrap .clock{ color:var(--accent); font-size:13px; letter-spacing:0.03em; }
+
+  #map{ position:absolute; inset:0; background:#060a14; }
+  .leaflet-container{ background:#060a14; font-family:var(--sans); }
+
+  .panel{
+    background:rgba(19,28,46,0.88);
+    backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    border:1px solid var(--border); border-radius:12px;
+    box-shadow:0 8px 30px rgba(0,0,0,0.35); padding:16px;
+  }
+  .panel h2{
+    font-family:var(--mono); font-size:10.5px; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--muted); margin:0 0 12px 0; display:flex; align-items:center; gap:8px;
+  }
+  .panel h2::before{ content:''; width:6px; height:6px; border-radius:50%; background:var(--accent); box-shadow:0 0 6px var(--accent); }
+
+  #console{ position:absolute; left:20px; bottom:20px; z-index:900; width:320px; max-width:calc(100vw - 40px); }
+  #sidepanel{
+    position:absolute; right:20px; top:74px; bottom:20px; z-index:900; width:320px; max-width:calc(100vw - 40px);
+    display:flex; flex-direction:column; gap:14px; overflow-y:auto;
+  }
+
+  .window-row{ display:flex; flex-direction:column; gap:4px; margin-bottom:12px; }
+  .window-row label{ font-family:var(--mono); font-size:9.5px; color:var(--muted); text-transform:uppercase; letter-spacing:0.08em; }
+  select{
+    background:var(--panel-2); border:1px solid var(--border); color:var(--text); font-family:var(--mono);
+    font-size:12px; padding:7px 8px; border-radius:6px; width:100%;
+  }
+  .range-readout{ font-family:var(--mono); font-size:11px; color:var(--text); line-height:1.6; }
+  .range-readout .muted{ color:var(--muted); }
+  .baseline-note{ font-size:10.5px; color:var(--muted); margin-top:10px; line-height:1.5; }
+
+  .legend-bar{
+    height:8px; border-radius:4px; margin:8px 0 4px 0;
+    background:linear-gradient(to right, var(--deficit), var(--muted), var(--surplus));
+  }
+  .legend-ends{ display:flex; justify-content:space-between; font-family:var(--mono); font-size:9.5px; color:var(--muted); }
+  .legend-note{ font-size:10.5px; color:var(--muted); margin-top:8px; line-height:1.5; }
+
+  .locate-btn{
+    width:100%; background:var(--panel-2); border:1px solid var(--border); color:var(--text);
+    font-family:var(--sans); font-size:12.5px; font-weight:500; padding:9px 10px; border-radius:8px;
+    cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:12px;
+    transition:border-color 0.15s ease, background 0.15s ease;
+  }
+  .locate-btn:hover{ border-color:var(--accent); background:#16213a; }
+  .locate-btn:active{ transform:translateY(1px); }
+
+  .pin-row{
+    display:flex; align-items:center; gap:8px; padding:8px 6px; border-bottom:1px solid var(--border);
+    cursor:pointer; border-radius:6px; margin:0 -6px;
+  }
+  .pin-row:last-child{ border-bottom:none; }
+  .pin-row:hover{ background:rgba(79,195,232,0.06); }
+  .pin-row.focused{ background:rgba(79,195,232,0.1); border-color:var(--accent); }
+  .swatch{ width:9px; height:9px; border-radius:50%; flex-shrink:0; }
+  .pin-info{ display:flex; flex-direction:column; flex:1; overflow:hidden; gap:2px; }
+  .pin-label{ font-family:var(--mono); font-size:10.5px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pin-stat{ font-family:var(--mono); font-size:11.5px; font-weight:600; }
+  .pin-remove{ background:none; border:none; color:var(--muted); cursor:pointer; font-size:13px; padding:2px 6px; border-radius:4px; flex-shrink:0; }
+  .pin-remove:hover{ color:var(--deficit); background:rgba(217,119,61,0.12); }
+  .empty{ font-size:11.5px; color:var(--muted); line-height:1.5; padding:4px 0 8px 0; }
+
+  .trend-header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
+  .trend-header-controls{ display:flex; align-items:center; gap:6px; }
+  .expand-btn{
+    background:var(--panel-2); border:1px solid var(--border); color:var(--muted); width:26px; height:26px;
+    border-radius:6px; cursor:pointer; font-size:13px; line-height:1; display:flex; align-items:center; justify-content:center;
+    transition:border-color 0.15s ease, color 0.15s ease;
+  }
+  .expand-btn:hover{ border-color:var(--accent); color:var(--accent); }
+  .chart-caption{ font-size:10px; color:var(--muted); margin-bottom:8px; }
+  .chart-caption .solid{ color:var(--text); }
+  .chart-wrap{ position:relative; height:150px; }
+  #trendChart{ width:100% !important; height:100% !important; }
+  .chart-empty{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:11px; color:var(--muted); text-align:center; padding:0 16px; line-height:1.5;
+  }
+
+  .reticle-icon{ background:none; border:none; }
+  .reticle{ position:relative; width:26px; height:26px; }
+  .reticle span{
+    position:absolute; inset:0; border:1.5px solid var(--accent); border-radius:50%; opacity:0;
+    animation:reticleScan 0.7s ease-out forwards;
+  }
+  .reticle span:nth-child(2){ animation-delay:0.15s; }
+  .reticle::after{
+    content:''; position:absolute; top:50%; left:50%; width:3px; height:3px; margin:-1.5px;
+    background:var(--accent); border-radius:50%;
+  }
+  @keyframes reticleScan{ 0%{ transform:scale(0.15); opacity:1; } 100%{ transform:scale(1); opacity:0.85; } }
+
+  .pin-dot{ background:none; border:none; }
+  .pin-dot span{
+    display:block; width:12px; height:12px; border-radius:50%; border:2px solid #0B1220;
+    box-shadow:0 0 6px rgba(0,0,0,0.5);
+  }
+
+  .scan-popup .leaflet-popup-content-wrapper{ background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; }
+  .scan-popup .leaflet-popup-tip{ background:var(--panel); border:1px solid var(--border); }
+  .scan-popup .leaflet-popup-content{ margin:10px 12px; min-width:170px; }
+  .scan-readout .coords{ font-family:var(--mono); font-size:10.5px; color:var(--muted); }
+  .scan-readout .reading{ font-family:var(--mono); font-size:20px; font-weight:600; margin:4px 0 2px 0; }
+  .scan-readout .sub{ font-family:var(--mono); font-size:10px; color:var(--muted); margin-bottom:8px; }
+  .popup-pin-btn{
+    background:var(--panel-2); border:1px solid var(--border); color:var(--text); font-family:var(--sans);
+    font-size:11.5px; padding:6px 10px; border-radius:6px; cursor:pointer; width:100%;
+  }
+  .popup-pin-btn:hover:not(:disabled){ border-color:var(--accent); }
+  .popup-pin-btn:disabled{ opacity:0.5; cursor:not-allowed; }
+
+  #errorBanner{
+    position:absolute; top:64px; left:50%; transform:translateX(-50%); z-index:1000;
+    background:rgba(217,119,61,0.14); border:1px solid var(--deficit); color:var(--text);
+    font-size:12px; padding:9px 16px; border-radius:8px; max-width:min(480px, calc(100vw - 40px));
+    text-align:center; line-height:1.5;
+  }
+  #errorBanner button{
+    background:none; border:none; color:var(--deficit); font-family:var(--sans); font-size:11.5px;
+    text-decoration:underline; cursor:pointer; margin-left:8px; padding:0;
+  }
+
+  ::-webkit-scrollbar{ width:6px; }
+  ::-webkit-scrollbar-thumb{ background:var(--border); border-radius:3px; }
+
+  .about-overlay{
+    display:none; position:fixed; inset:0; z-index:2000; background:rgba(6,10,20,0.65);
+    backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
+    align-items:center; justify-content:center; padding:20px;
+  }
+  .about-overlay.open{ display:flex; }
+  .about-modal{ width:100%; max-width:480px; max-height:80vh; overflow-y:auto; }
+  .about-header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .about-header h2{ font-family:var(--display); font-size:18px; font-weight:600; margin:0; color:var(--text); }
+  .about-close{
+    background:none; border:1px solid var(--border); color:var(--muted); width:28px; height:28px;
+    border-radius:6px; cursor:pointer; font-size:13px; flex-shrink:0;
+  }
+  .about-close:hover{ border-color:var(--deficit); color:var(--deficit); }
+  .about-body h3{
+    font-family:var(--mono); font-size:10.5px; letter-spacing:0.1em; text-transform:uppercase;
+    color:var(--accent); margin:16px 0 6px 0;
+  }
+  .about-body h3:first-child{ margin-top:0; }
+  .about-body p{ font-size:13px; line-height:1.65; color:var(--text); margin:0 0 4px 0; }
+  .about-body p.muted{ color:var(--muted); font-size:12px; }
+  .about-link{ color:var(--accent); text-decoration:none; border-bottom:1px solid rgba(79,195,232,0.4); }
+  .about-link:hover{ border-bottom-color:var(--accent); }
+
+  .chart-modal{ width:100%; max-width:920px; max-height:88vh; }
+  .chart-wrap-large{ position:relative; height:min(60vh, 520px); margin-top:6px; }
+  .chart-wrap-large canvas{ width:100% !important; height:100% !important; }
+
+  @media (max-width: 760px){
+    #app{ height:auto; min-height:100vh; overflow:visible; }
+    #map{ position:relative; height:52vh; min-height:320px; }
+    #topbar{ position:relative; background:var(--bg); padding:12px 16px; }
+    #console, #sidepanel{
+      position:relative; inset:auto; left:auto; right:auto; top:auto; bottom:auto;
+      width:100%; max-width:100%; margin:12px 16px; height:auto;
+    }
+    #sidepanel{ margin-top:0; }
+    body{ padding-bottom:16px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="map"></div>
+
+  <header id="topbar">
+    <div class="brand">
+      <h1>RAINFALL TRACKER</h1>
+      <span class="tag">Anomaly vs. 20-yr Normal</span>
+      <button id="aboutBtn" class="about-btn">About</button>
+    </div>
+    <div class="clockwrap">
+      <div class="clock" id="utcClock">00:00:00 UTC</div>
+      <div>NASA POWER · PRECTOTCORR</div>
+    </div>
+  </header>
+
+  <div id="errorBanner" hidden>
+    NASA POWER data isn't reachable from this page right now.
+    <button id="dismissBanner">Dismiss</button>
+  </div>
+
+  <section id="console" class="panel">
+    <h2>Anomaly Window</h2>
+    <div class="window-row">
+      <label for="windowSelect">Compare trailing</label>
+      <select id="windowSelect">
+        <option value="30">30 days</option>
+        <option value="90" selected>90 days</option>
+        <option value="180">180 days</option>
+        <option value="365">1 year</option>
+      </select>
+    </div>
+    <div class="range-readout" id="rangeReadout">—</div>
+
+    <div class="legend-bar"></div>
+    <div class="legend-ends"><span>Drier</span><span>Wetter</span></div>
+    <div class="legend-note">Colors mark sites &gt;15% below or above their 2001–2020 average. Near that range reads as roughly normal. Source: NASA POWER (MERRA-2), ~2-day latency.</div>
+  </section>
+
+  <aside id="sidepanel">
+    <div class="panel">
+      <h2>Your Location</h2>
+      <button class="locate-btn" id="locateBtn">📍 Use my location</button>
+      <div style="font-size:11px; color:var(--muted); line-height:1.5;">Click anywhere on the map to see rainfall vs. normal there.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Pinned Sites</h2>
+      <div id="pinList"></div>
+    </div>
+
+    <div class="panel">
+      <div class="trend-header">
+        <h2 style="margin:0;">Cumulative Rainfall</h2>
+        <div class="trend-header-controls">
+          <button id="expandChartBtn" class="expand-btn" title="Enlarge chart" aria-label="Enlarge chart">⤢</button>
+        </div>
+      </div>
+      <div class="chart-caption"><span class="solid">Solid</span> = actual · Dashed = 2001–2020 average</div>
+      <div class="chart-wrap">
+        <canvas id="trendChart"></canvas>
+        <div class="chart-empty" id="chartEmpty">Click the map and pin a location to see its rainfall trend here.</div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="aboutOverlay" class="about-overlay">
+    <div class="about-modal panel">
+      <div class="about-header">
+        <h2>About Rainfall Tracker</h2>
+        <button id="aboutClose" class="about-close" aria-label="Close">✕</button>
+      </div>
+      <div class="about-body">
+        <p>Rainfall Tracker shows how recent rainfall at any point on Earth compares to what's normal for that place and time of year.</p>
+
+        <h3>How the anomaly is calculated</h3>
+        <p>For a clicked point, the app pulls daily rainfall totals for your chosen trailing window (30–365 days) and compares the running total against a 20-year climatological average (2001–2020) for the same calendar days, both from NASA POWER. The gap between the two is the anomaly.</p>
+
+        <h3>Click to inspect</h3>
+        <p>Click anywhere for an instant reading. Pin up to three locations to compare their cumulative rainfall against their own normal, side by side.</p>
+
+        <h3>Built with</h3>
+        <p>Leaflet for the map, Chart.js for trends, and basemap tiles from CARTO.</p>
+        <p class="muted">No account, no tracking, no backend — every request goes straight from your browser to NASA POWER.</p>
+
+        <h3>Made by</h3>
+        <p>ExtremeSam — <a href="https://github.com/extremesam" target="_blank" rel="noopener noreferrer" class="about-link">github.com/extremesam</a></p>
+      </div>
+    </div>
+  </div>
+
+  <div id="chartOverlay" class="about-overlay">
+    <div class="chart-modal panel">
+      <div class="about-header">
+        <h2>Cumulative Rainfall vs. Normal</h2>
+        <button id="chartCloseBtn" class="about-close" aria-label="Close">✕</button>
+      </div>
+      <div class="chart-wrap-large">
+        <canvas id="trendChartLarge"></canvas>
+        <div class="chart-empty" id="chartEmptyLarge">Click the map and pin a location to see its rainfall trend here.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.0/chart.umd.min.js"></script>
+
+<script>
+(function(){
+  "use strict";
+
+  // ============ Constants ============
+  var POWER_DAILY = 'https://power.larc.nasa.gov/api/temporal/daily/point';
+  var POWER_CLIMATOLOGY = 'https://power.larc.nasa.gov/api/temporal/climatology/point';
+  var PARAM = 'PRECTOTCORR';
+  var COMMUNITY = 'AG';
+  var MONTH_KEYS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  var PIN_LINE_COLORS = ['#FFB347', '#A78BFA', '#F472B6'];
+  var POWER_MIN_DATE = '1981-01-01';
+
+  // ============ Date helpers (UTC) ============
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+  function fmtDate(d){ return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  function fmtCompact(d){ return fmtDate(d).split('-').join(''); }
+  function parseDate(s){
+    var parts = s.split('-').map(Number);
+    return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  }
+  function addDays(d, n){
+    var r = new Date(d.getTime());
+    r.setUTCDate(r.getUTCDate() + n);
+    return r;
+  }
+  function monthKeyOfCompact(dstr){
+    var m = parseInt(dstr.slice(4, 6), 10) - 1;
+    return MONTH_KEYS[m];
+  }
+
+  var now = new Date();
+  var todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  var latestAvailable = addDays(todayUTC, -2);
+  var minDate = parseDate(POWER_MIN_DATE);
+
+  // ============ Map ============
+  var map = L.map('map', { worldCopyJump: true, minZoom: 2, maxZoom: 10, zoomControl: false }).setView([15, 10], 3);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    subdomains: 'abcd', maxZoom: 19, detectRetina: true,
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  }).addTo(map);
+
+  window.addEventListener('resize', function(){ map.invalidateSize(); });
+
+  // ============ Window control ============
+  var windowSelect = document.getElementById('windowSelect');
+  function updateRangeReadout(){
+    var w = Number(windowSelect.value);
+    var start = addDays(latestAvailable, -(w - 1));
+    document.getElementById('rangeReadout').innerHTML =
+      fmtDate(start) + ' \u2192 ' + fmtDate(latestAvailable) +
+      '<br><span class="muted">vs. 2001\u20132020 average for those dates</span>';
+  }
+  windowSelect.addEventListener('change', function(){
+    updateRangeReadout();
+    var w = Number(windowSelect.value);
+    pins.forEach(function(p){
+      p.windowDays = w;
+      p.result = null;
+      renderPinList();
+      renderChart();
+      computeLocationAnomaly(p.lat, p.lng, w).then(function(result){
+        p.result = result;
+        if (result.ok) p.marker.setIcon(dotIcon(severityColor(result.anomalyPct)));
+        renderPinList();
+        renderChart();
+      });
+    });
+  });
+  updateRangeReadout();
+
+  // ============ Clock ============
+  function tick(){
+    var n = new Date();
+    document.getElementById('utcClock').textContent = n.toISOString().substring(11, 19) + ' UTC';
+  }
+  setInterval(tick, 1000);
+  tick();
+
+  // ============ Error banner ============
+  var bannerShown = false;
+  function handlePowerError(){
+    if (bannerShown) return;
+    bannerShown = true;
+    document.getElementById('errorBanner').hidden = false;
+  }
+  document.getElementById('dismissBanner').addEventListener('click', function(){
+    document.getElementById('errorBanner').hidden = true;
+  });
+
+  // ============ NASA POWER fetches ============
+  var powerQueue = Promise.resolve();
+  function queuePowerRequest(fn){
+    var result = powerQueue.then(fn, fn);
+    powerQueue = result.then(function(){}, function(){});
+    return result;
+  }
+
+  function fetchClimatology(lat, lng){
+    var url = POWER_CLIMATOLOGY + '?parameters=' + PARAM + '&community=' + COMMUNITY +
+      '&longitude=' + lng + '&latitude=' + lat + '&format=JSON';
+    return queuePowerRequest(function(){
+      return fetch(url).then(function(res){
+        if (!res.ok){
+          return res.text().then(function(body){
+            throw new Error('POWER climatology ' + res.status + ': ' + body.slice(0, 200));
+          });
+        }
+        return res.json();
+      });
+    }).then(function(json){
+      var vals = json.properties.parameter[PARAM];
+      var out = {};
+      MONTH_KEYS.forEach(function(mk){
+        var v = vals[mk];
+        out[mk] = (v === undefined || v === -999) ? null : v;
+      });
+      return out;
+    }).catch(function(err){
+      console.error('Rainfall Tracker: climatology fetch failed \u2014', err.message);
+      handlePowerError();
+      return null;
+    });
+  }
+
+  function fetchDailyActual(lat, lng, start, end){
+    var url = POWER_DAILY + '?parameters=' + PARAM + '&community=' + COMMUNITY +
+      '&longitude=' + lng + '&latitude=' + lat + '&start=' + fmtCompact(start) + '&end=' + fmtCompact(end) + '&format=JSON';
+    return queuePowerRequest(function(){
+      return fetch(url).then(function(res){
+        if (!res.ok){
+          return res.text().then(function(body){
+            throw new Error('POWER daily ' + res.status + ': ' + body.slice(0, 200));
+          });
+        }
+        return res.json();
+      });
+    }).then(function(json){
+      var vals = json.properties.parameter[PARAM];
+      return Object.keys(vals).sort().map(function(k){
+        return { date: k, value: vals[k] === -999 ? null : vals[k] };
+      });
+    }).catch(function(err){
+      console.error('Rainfall Tracker: daily fetch failed \u2014', err.message);
+      handlePowerError();
+      return [];
+    });
+  }
+
+  function computeLocationAnomaly(lat, lng, windowDays){
+    var end = latestAvailable;
+    var start = addDays(end, -(windowDays - 1));
+    var startClamped = start.getTime() < minDate.getTime() ? minDate : start;
+    return Promise.all([fetchClimatology(lat, lng), fetchDailyActual(lat, lng, startClamped, end)]).then(function(results){
+      var clim = results[0], actual = results[1];
+      if (!clim || !actual || actual.length === 0) return { ok: false };
+      var cumA = 0, cumN = 0, days = [];
+      for (var i = 0; i < actual.length; i++){
+        var d = actual[i];
+        var mk = monthKeyOfCompact(d.date);
+        var normalRate = clim[mk];
+        if (d.value !== null) cumA += d.value;
+        if (normalRate !== null) cumN += normalRate;
+        days.push({
+          dateLabel: d.date.slice(0, 4) + '-' + d.date.slice(4, 6) + '-' + d.date.slice(6, 8),
+          actualCum: cumA, normalCum: cumN
+        });
+      }
+      var anomalyMM = cumA - cumN;
+      var anomalyPct = cumN > 0 ? (anomalyMM / cumN * 100) : null;
+      return { ok: true, days: days, actualTotal: cumA, expectedTotal: cumN, anomalyMM: anomalyMM, anomalyPct: anomalyPct };
+    });
+  }
+
+  // ============ Severity ============
+  function severityColor(pct){
+    if (pct === null || pct === undefined) return 'var(--muted)';
+    if (pct <= -15) return 'var(--deficit)';
+    if (pct >= 15) return 'var(--surplus)';
+    return 'var(--muted)';
+  }
+  function severityHex(pct){
+    if (pct === null || pct === undefined) return '#8B99B3';
+    if (pct <= -15) return '#D9773D';
+    if (pct >= 15) return '#3FC7A0';
+    return '#8B99B3';
+  }
+
+  // ============ Pins ============
+  var pins = [];
+  var pinSeq = 0;
+  var scanMarker = null;
+  var focusedPinId = null;
+
+  function reticleIcon(){
+    return L.divIcon({ className: 'reticle-icon', html: '<div class="reticle"><span></span><span></span></div>', iconSize: [26, 26], iconAnchor: [13, 13] });
+  }
+  function dotIcon(hexColor){
+    return L.divIcon({ className: 'pin-dot', html: '<span style="background:' + hexColor + '"></span>', iconSize: [14, 14], iconAnchor: [7, 7] });
+  }
+
+  function buildPopupHTML(lat, lng, result, loading){
+    var body;
+    if (loading){
+      body = '<div class="reading" style="color:var(--muted)">computing\u2026</div>';
+    } else if (!result || !result.ok){
+      body = '<div class="reading" style="color:var(--muted)">unavailable</div>';
+    } else {
+      var pct = result.anomalyPct, mm = result.anomalyMM;
+      var sign = mm >= 0 ? '+' : '';
+      var pctText = pct === null ? '\u2014' : (sign + pct.toFixed(0) + '%');
+      body = '<div class="reading" style="color:' + severityHex(pct) + '">' + pctText + '</div>' +
+        '<div class="sub">' + sign + mm.toFixed(0) + 'mm vs. 2001\u20132020 average</div>';
+    }
+    var full = pins.length >= 3;
+    var canPin = result && result.ok && !full;
+    return '<div class="scan-readout">' +
+      '<div class="coords">' + lat.toFixed(3) + '\u00B0, ' + lng.toFixed(3) + '\u00B0</div>' +
+      body +
+      '<button class="popup-pin-btn"' + (canPin ? '' : ' disabled') + '>' +
+      (full ? 'Pin limit reached (3)' : '+ Pin this location') + '</button>' +
+      '</div>';
+  }
+
+  function attachPinHandler(lat, lng, marker, result){
+    setTimeout(function(){
+      var btn = document.querySelector('.popup-pin-btn');
+      if (btn){
+        btn.onclick = function(){
+          if (!result || !result.ok) return;
+          addPin(lat, lng, marker, result);
+          map.closePopup();
+        };
+      }
+    }, 0);
+  }
+
+  map.on('click', function(e){
+    var lat = e.latlng.lat, lng = e.latlng.lng;
+    if (scanMarker){ map.removeLayer(scanMarker); scanMarker = null; }
+
+    var marker = L.marker(e.latlng, { icon: reticleIcon() }).addTo(map);
+    scanMarker = marker;
+
+    var popup = L.popup({ className: 'scan-popup', offset: [0, -10] }).setContent(buildPopupHTML(lat, lng, null, true));
+    marker.bindPopup(popup).openPopup();
+    attachPinHandler(lat, lng, marker, null);
+
+    marker.on('popupclose', function(){
+      if (!marker._pinned){
+        map.removeLayer(marker);
+        if (scanMarker === marker) scanMarker = null;
+      }
+    });
+
+    var windowDays = Number(windowSelect.value);
+    computeLocationAnomaly(lat, lng, windowDays).then(function(result){
+      if (marker !== scanMarker && !marker._pinned) return;
+      marker.setPopupContent(buildPopupHTML(lat, lng, result, false));
+      attachPinHandler(lat, lng, marker, result);
+      if (result.ok) marker.setIcon(dotIcon(severityHex(result.anomalyPct)));
+    });
+  });
+
+  function addPin(lat, lng, marker, result){
+    if (pins.length >= 3) return;
+    var lineColor = PIN_LINE_COLORS[pins.length];
+    var id = 'pin' + (pinSeq++);
+
+    if (marker){
+      marker._pinned = true;
+      marker.setIcon(dotIcon(severityHex(result.anomalyPct)));
+      if (scanMarker === marker) scanMarker = null;
+    } else {
+      marker = L.marker([lat, lng], { icon: dotIcon(severityHex(result.anomalyPct)) }).addTo(map);
+      marker._pinned = true;
+    }
+
+    var pin = {
+      id: id, lat: lat, lng: lng, lineColor: lineColor, marker: marker,
+      label: lat.toFixed(2) + ', ' + lng.toFixed(2), result: result,
+      windowDays: Number(windowSelect.value)
+    };
+    pins.push(pin);
+    focusedPinId = id;
+    renderPinList();
+    renderChart();
+  }
+
+  function removePin(id){
+    var idx = pins.findIndex(function(p){ return p.id === id; });
+    if (idx === -1) return;
+    map.removeLayer(pins[idx].marker);
+    pins.splice(idx, 1);
+    if (focusedPinId === id){
+      focusedPinId = pins.length ? pins[pins.length - 1].id : null;
+    }
+    renderPinList();
+    renderChart();
+  }
+
+  function renderPinList(){
+    var el = document.getElementById('pinList');
+    if (pins.length === 0){
+      el.innerHTML = '<div class="empty">Click the map, then "Pin this location" to compare up to 3 sites.</div>';
+      return;
+    }
+    el.innerHTML = pins.map(function(p){
+      var stat = 'loading\u2026';
+      var statColor = '#8B99B3';
+      if (p.result && p.result.ok){
+        var pct = p.result.anomalyPct, mm = p.result.anomalyMM;
+        var sign = mm >= 0 ? '+' : '';
+        stat = (pct === null ? '\u2014' : (sign + pct.toFixed(0) + '%')) + ' \u00B7 ' + sign + mm.toFixed(0) + 'mm';
+        statColor = severityHex(pct);
+      } else if (p.result && !p.result.ok){
+        stat = 'no data';
+      }
+      var focusedClass = p.id === focusedPinId ? ' focused' : '';
+      return '<div class="pin-row' + focusedClass + '" data-id="' + p.id + '">' +
+        '<span class="swatch" style="background:' + p.lineColor + '"></span>' +
+        '<div class="pin-info"><span class="pin-label">' + p.label + '</span>' +
+        '<span class="pin-stat" style="color:' + statColor + '">' + stat + '</span></div>' +
+        '<button class="pin-remove" data-remove="' + p.id + '" aria-label="Remove">\u2715</button>' +
+        '</div>';
+    }).join('');
+    el.querySelectorAll('.pin-row').forEach(function(row){
+      row.addEventListener('click', function(){
+        focusedPinId = row.getAttribute('data-id');
+        renderPinList();
+        renderChart();
+      });
+    });
+    el.querySelectorAll('.pin-remove').forEach(function(btn){
+      btn.onclick = function(e){ e.stopPropagation(); removePin(btn.getAttribute('data-remove')); };
+    });
+  }
+
+  // ============ Chart ============
+  var chart = null;
+  var chartLarge = null;
+
+  function focusedPin(){
+    return pins.find(function(p){ return p.id === focusedPinId; }) || null;
+  }
+
+  function buildFocusedDatasets(){
+    var pin = focusedPin();
+    if (!pin || !pin.result || !pin.result.ok) return null;
+    return [
+      {
+        label: pin.label + ' \u2014 actual',
+        data: pin.result.days.map(function(d){ return { x: d.dateLabel, y: d.actualCum }; }),
+        borderColor: pin.lineColor, backgroundColor: pin.lineColor,
+        borderWidth: 2, pointRadius: 0, tension: 0.2
+      },
+      {
+        label: pin.label + ' \u2014 normal',
+        data: pin.result.days.map(function(d){ return { x: d.dateLabel, y: d.normalCum }; }),
+        borderColor: '#8B99B3', backgroundColor: '#8B99B3',
+        borderWidth: 1.5, borderDash: [4, 3], pointRadius: 0, tension: 0.2
+      }
+    ];
+  }
+
+  function emptyMessage(){
+    if (pins.length === 0) return 'Click the map and pin a location to see its rainfall trend here.';
+    var pin = focusedPin();
+    if (!pin) return 'Select a pinned site to see its trend.';
+    if (!pin.result) return 'Loading\u2026';
+    if (!pin.result.ok) return 'No rainfall data available for this site.';
+    return 'Loading\u2026';
+  }
+
+  function buildChartConfig(datasets, tickSize, legendSize){
+    return {
+      type: 'line',
+      data: { datasets: datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { type: 'category', ticks: { color: '#8B99B3', maxTicksLimit: 8, font: { family: 'IBM Plex Mono', size: tickSize } }, grid: { color: '#26334A' } },
+          y: { ticks: { color: '#8B99B3', font: { family: 'IBM Plex Mono', size: tickSize } }, grid: { color: '#26334A' }, title: { display: true, text: 'mm (cumulative)', color: '#8B99B3', font: { size: tickSize + 1 } } }
+        },
+        plugins: { legend: { labels: { color: '#E7ECF5', font: { family: 'IBM Plex Sans', size: legendSize }, boxWidth: 10 } } }
+      }
+    };
+  }
+
+  function renderChart(){
+    var empty = document.getElementById('chartEmpty');
+    var datasets = buildFocusedDatasets();
+
+    if (!datasets){
+      empty.textContent = emptyMessage();
+      empty.style.display = 'flex';
+      if (chart){ chart.destroy(); chart = null; }
+    } else {
+      empty.style.display = 'none';
+      var ctx = document.getElementById('trendChart').getContext('2d');
+      if (chart){ chart.destroy(); }
+      chart = new Chart(ctx, buildChartConfig(datasets, 9, 10));
+    }
+
+    if (chartOverlay && chartOverlay.classList.contains('open')) renderLargeChart();
+  }
+
+  function renderLargeChart(){
+    var emptyLarge = document.getElementById('chartEmptyLarge');
+    var datasets = buildFocusedDatasets();
+
+    if (!datasets){
+      emptyLarge.textContent = emptyMessage();
+      emptyLarge.style.display = 'flex';
+      if (chartLarge){ chartLarge.destroy(); chartLarge = null; }
+      return;
+    }
+    emptyLarge.style.display = 'none';
+    var ctx = document.getElementById('trendChartLarge').getContext('2d');
+    if (chartLarge){ chartLarge.destroy(); }
+    chartLarge = new Chart(ctx, buildChartConfig(datasets, 12, 13));
+  }
+
+  renderPinList();
+
+  // ============ Geolocation ============
+  document.getElementById('locateBtn').addEventListener('click', function(){
+    if (!navigator.geolocation){
+      alert('Geolocation is not supported by this browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(function(pos){
+      var lat = pos.coords.latitude, lng = pos.coords.longitude;
+      map.setView([lat, lng], 6);
+      map.fire('click', { latlng: L.latLng(lat, lng) });
+    }, function(err){
+      alert('Location unavailable: ' + err.message);
+    });
+  });
+
+  // ============ About modal ============
+  var aboutOverlay = document.getElementById('aboutOverlay');
+  var chartOverlay = document.getElementById('chartOverlay');
+  function openAbout(){ aboutOverlay.classList.add('open'); }
+  function closeAbout(){ aboutOverlay.classList.remove('open'); }
+  document.getElementById('aboutBtn').addEventListener('click', openAbout);
+  document.getElementById('aboutClose').addEventListener('click', closeAbout);
+  aboutOverlay.addEventListener('click', function(e){
+    if (e.target === aboutOverlay) closeAbout();
+  });
+
+  document.getElementById('expandChartBtn').addEventListener('click', function(){
+    chartOverlay.classList.add('open');
+    renderLargeChart();
+  });
+  document.getElementById('chartCloseBtn').addEventListener('click', function(){
+    chartOverlay.classList.remove('open');
+  });
+  chartOverlay.addEventListener('click', function(e){
+    if (e.target === chartOverlay) chartOverlay.classList.remove('open');
+  });
+
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Escape') return;
+    if (aboutOverlay.classList.contains('open')) closeAbout();
+    if (chartOverlay.classList.contains('open')) chartOverlay.classList.remove('open');
+  });
+
+})();
+</script>
+</body>
+</html>
