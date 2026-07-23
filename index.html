@@ -11,6 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%234FC3E8' d='M12 2c4 6 7 10.2 7 13.5A7 7 0 1 1 5 15.5C5 12.2 8 8 12 2z'/%3E%3C/svg%3E">
 
 <style>
   :root{
@@ -259,9 +260,18 @@
     </div>
     <div class="range-readout" id="rangeReadout">—</div>
 
-    <div class="legend-bar"></div>
-    <div class="legend-ends"><span>Drier</span><span>Wetter</span></div>
-    <div class="legend-note">Colors mark sites &gt;15% below or above their 2001–2020 average. Near that range reads as roughly normal. Source: NASA POWER (MERRA-2), ~2-day latency.</div>
+    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:12px 0 0 0;">
+      <input type="checkbox" id="precipToggle" checked style="accent-color:var(--accent);">
+      <span style="font-family:var(--sans); font-size:12px; color:var(--text);">Show live precipitation (IMERG)</span>
+    </label>
+
+    <h2 style="margin-top:16px;">Reading Colors</h2>
+    <div style="display:flex; flex-direction:column; gap:6px; font-family:var(--mono); font-size:11px;">
+      <div style="display:flex; align-items:center; gap:8px;"><span style="width:9px;height:9px;border-radius:50%;background:var(--deficit);flex-shrink:0;"></span> Drier than normal (&gt;15% below)</div>
+      <div style="display:flex; align-items:center; gap:8px;"><span style="width:9px;height:9px;border-radius:50%;background:var(--muted);flex-shrink:0;"></span> Near normal</div>
+      <div style="display:flex; align-items:center; gap:8px;"><span style="width:9px;height:9px;border-radius:50%;background:var(--surplus);flex-shrink:0;"></span> Wetter than normal (&gt;15% above)</div>
+    </div>
+    <div class="legend-note">Applies to the % readings in the popup and pinned-site list. Map pin colors instead identify which site is which, matching the chart. Source: NASA POWER (MERRA-2) &amp; NASA GIBS/GPM IMERG, ~2-day latency.</div>
   </section>
 
   <aside id="sidepanel">
@@ -370,13 +380,34 @@
   var minDate = parseDate(POWER_MIN_DATE);
 
   // ============ Map ============
-  var map = L.map('map', { worldCopyJump: true, minZoom: 2, maxZoom: 10, zoomControl: false }).setView([15, 10], 3);
+  var map = L.map('map', { worldCopyJump: true, minZoom: 2, maxZoom: 18, zoomControl: false }).setView([15, 10], 3);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
 
   L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
     subdomains: 'abcd', maxZoom: 19, detectRetina: true,
     attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
   }).addTo(map);
+
+  var GIBS_PRECIP_LAYER = 'IMERG_Precipitation_Rate';
+  var GIBS_PRECIP_TMS = 'GoogleMapsCompatible_Level6';
+  function gibsPrecipUrl(dateStr){
+    return 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/' + GIBS_PRECIP_LAYER +
+      '/default/' + dateStr + '/' + GIBS_PRECIP_TMS + '/{z}/{y}/{x}.png';
+  }
+  var precipLayer = L.tileLayer(gibsPrecipUrl(fmtDate(latestAvailable)), {
+    maxNativeZoom: 6, maxZoom: 18, opacity: 0.55, tileSize: 256,
+    attribution: 'NASA EOSDIS GIBS / GPM IMERG'
+  });
+  var precipTileErrorLogged = false;
+  precipLayer.on('tileerror', function(e){
+    if (precipTileErrorLogged) return;
+    precipTileErrorLogged = true;
+    console.error('Rainfall Tracker: IMERG precipitation tiles failed to load \u2014 layer id or tile matrix set may need adjustment', e);
+  });
+  precipLayer.addTo(map);
+  document.getElementById('precipToggle').addEventListener('change', function(e){
+    if (e.target.checked){ precipLayer.addTo(map); } else { map.removeLayer(precipLayer); }
+  });
 
   window.addEventListener('resize', function(){ map.invalidateSize(); });
 
@@ -399,7 +430,6 @@
       renderChart();
       computeLocationAnomaly(p.lat, p.lng, w).then(function(result){
         p.result = result;
-        if (result.ok) p.marker.setIcon(dotIcon(severityColor(result.anomalyPct)));
         renderPinList();
         renderChart();
       });
@@ -511,12 +541,6 @@
   }
 
   // ============ Severity ============
-  function severityColor(pct){
-    if (pct === null || pct === undefined) return 'var(--muted)';
-    if (pct <= -15) return 'var(--deficit)';
-    if (pct >= 15) return 'var(--surplus)';
-    return 'var(--muted)';
-  }
   function severityHex(pct){
     if (pct === null || pct === undefined) return '#8B99B3';
     if (pct <= -15) return '#D9773D';
@@ -596,7 +620,6 @@
       if (marker !== scanMarker && !marker._pinned) return;
       marker.setPopupContent(buildPopupHTML(lat, lng, result, false));
       attachPinHandler(lat, lng, marker, result);
-      if (result.ok) marker.setIcon(dotIcon(severityHex(result.anomalyPct)));
     });
   });
 
@@ -607,10 +630,10 @@
 
     if (marker){
       marker._pinned = true;
-      marker.setIcon(dotIcon(severityHex(result.anomalyPct)));
+      marker.setIcon(dotIcon(lineColor));
       if (scanMarker === marker) scanMarker = null;
     } else {
-      marker = L.marker([lat, lng], { icon: dotIcon(severityHex(result.anomalyPct)) }).addTo(map);
+      marker = L.marker([lat, lng], { icon: dotIcon(lineColor) }).addTo(map);
       marker._pinned = true;
     }
 
