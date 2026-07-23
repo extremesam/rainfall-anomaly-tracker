@@ -68,7 +68,3 @@ No build step, no dependencies to install — it's ready to serve as-is.
 Built by **ExtremeSam** — [github.com/extremesam](https://github.com/extremesam)
 
 Data courtesy of NASA's Langley Research Center POWER Project and NASA EOSDIS GIBS.
-
-## License
-
-*(Add a license of your choice — e.g. [MIT](https://choosealicense.com/licenses/mit/) — if you want others to freely reuse this code.)*
